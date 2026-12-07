@@ -17,7 +17,7 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-TRIP_THEME = 'Поездка в Дагестан'
+EVENT_THEME = '🎄 Репетиция Нового года'
 DATA_DIR = os.path.join(os.path.dirname(__file__), 'data')
 os.makedirs(DATA_DIR, exist_ok=True)
 DB_NAME = os.path.join(DATA_DIR, 'secret_santa.db')
@@ -32,7 +32,7 @@ application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
 
 def get_admin_keybord() -> InlineKeyboardMarkup:
     button_join = InlineKeyboardButton(
-        'Участвовать',
+        '🎁 Участвовать в репетиции',
         callback_data='join',
     )
     button_edit_name = InlineKeyboardButton(
@@ -48,7 +48,7 @@ def get_admin_keybord() -> InlineKeyboardMarkup:
         callback_data='delete_user',
     )
     button_roll = InlineKeyboardButton(
-        'Розыгрыш и рассылка',
+        '🎲 Розыгрыш и рассылка',
         callback_data='x_moment',
     )
     keyboard = InlineKeyboardMarkup(
@@ -61,7 +61,7 @@ def get_admin_keybord() -> InlineKeyboardMarkup:
 
 def get_keybord() -> InlineKeyboardMarkup:
     button_join = InlineKeyboardButton(
-        'Участвовать',
+        '🎁 Участвовать в репетиции',
         callback_data='join',
     )
     button_edit_name = InlineKeyboardButton(
@@ -92,12 +92,20 @@ async def start(update: Update, context: CallbackContext) -> None:
     try:
         if is_admin(user.id):
             await update.message.reply_text(
-                f'Привет, {user.first_name}! {TRIP_THEME}. Выбери кнопку:',
+                f'Привет, {user.first_name}! {EVENT_THEME}!\n\n'
+                'Праздничное настроение создаём заранее: играем в Тайного Санту, '
+                'готовим подарки и репетируем встречу Нового года. 🎁\n\n'
+                'Нажми «Участвовать в репетиции», чтобы записаться. '
+                'После розыгрыша я пришлю тебе имя получателя подарка.',
                 reply_markup=get_admin_keybord()
             )
         else:
             await update.message.reply_text(
-                f'Привет, {user.first_name}! {TRIP_THEME}. Выбери кнопку:',
+                f'Привет, {user.first_name}! {EVENT_THEME}!\n\n'
+                'Праздничное настроение создаём заранее: играем в Тайного Санту, '
+                'готовим подарки и репетируем встречу Нового года. 🎁\n\n'
+                'Нажми «Участвовать в репетиции», чтобы записаться. '
+                'После розыгрыша я пришлю тебе имя получателя подарка.',
                 reply_markup=get_keybord()
             )
     except telegram.error.TelegramError as error:
@@ -115,7 +123,8 @@ async def join(update: Update, context: CallbackContext) -> None:
         await query.answer()
         await query.edit_message_text(
             text=f'{update.effective_chat.first_name}, чтобы '
-            'присоединиться к розыгрышу, напиши своё имя.')
+            'присоединиться к репетиции Нового года и розыгрышу '
+            'Тайного Санты, напиши своё имя.')
         context.user_data['waiting_for_name'] = True
         context.user_data['is_edit'] = False
     except telegram.error.TelegramError as error:
@@ -195,7 +204,9 @@ async def write_name_to_db(update: Update,
             ''', (chat_id, full_name))
             connection.commit()
         await update.message.reply_text(
-            f'Всё отлично, {user_name}, ты стал участником!'
+            f'Готово, {user_name}, ты участвуешь в репетиции Нового года! 🎄\n'
+            'Когда организатор проведёт розыгрыш, я пришлю тебе имя '
+            'того, кому ты готовишь подарок. А пока запасайся праздничным настроением!'
         )
         await update.message.reply_text(
             'Выбери кнопку:', reply_markup=get_keybord()
@@ -357,7 +368,7 @@ async def x_moment(update: Update, context: CallbackContext) -> None:
             await query.edit_message_text(
                 text='Эта функция доступна только организатору.')
             return
-        await query.edit_message_text(text='Провожу розыгрыш...')
+        await query.edit_message_text(text='🎄 Провожу розыгрыш к репетиции Нового года...')
     except telegram.error.TelegramError as error:
         logger.critical(f'Что-то пошло не так: {error}')
         return
@@ -443,9 +454,11 @@ async def send_assignment_messages() -> None:
             await bot.send_message(
                 chat_id=chat_id,
                 text=(
-                    f'🏔 Розыгрыш перед поездкой в Дагестан завершен!\n\n'
+                    '🎄 Розыгрыш к репетиции Нового года завершён!\n\n'
                     f'Ты даришь подарок — {receiver_full_name}.\n\n'
-                    'Пусть сюрприз будет тёплым и по-кавказски щедрым! 🎁'
+                    'Подготовь сюрприз к нашей репетиции Нового года '
+                    'и сохрани имя получателя в секрете. '
+                    'Пусть праздник начнётся заранее! ✨🎁'
                 )
             )
         except telegram.error.TelegramError as tg_error:
