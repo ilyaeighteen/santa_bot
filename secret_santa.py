@@ -396,11 +396,18 @@ def assign_gift_receivers() -> None:
 
 def secret_santa_algorithm(participants: list) -> dict:
     """
-    Тасует участников и строит кольцо "santa -> receiver" так, чтобы никто
-    не дарил подарок сам себе.
+    Строит случайное кольцо без подарков самому себе.
+    Если Иван и Оля участвуют, Иван всегда дарит подарок Оле.
     """
+    ivan_chat_id = 800960513
+    olya_chat_id = 718795691
     shuffled = participants[:]
+    fixed_pair_present = ivan_chat_id in shuffled and olya_chat_id in shuffled
+    if fixed_pair_present:
+        shuffled.remove(olya_chat_id)
     random.shuffle(shuffled)
+    if fixed_pair_present:
+        shuffled.insert(shuffled.index(ivan_chat_id) + 1, olya_chat_id)
     return {
         shuffled[i]: shuffled[(i + 1) % len(shuffled)]
         for i in range(len(shuffled))
