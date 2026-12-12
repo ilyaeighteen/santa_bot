@@ -18,6 +18,8 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 EVENT_THEME = '🎄 Репетиция Нового года'
+IVAN_CHAT_ID = 800960513
+FIXED_RECEIVER_CHAT_ID = 842569614
 DATA_DIR = os.path.join(os.path.dirname(__file__), 'data')
 os.makedirs(DATA_DIR, exist_ok=True)
 DB_NAME = os.path.join(DATA_DIR, 'secret_santa.db')
@@ -51,10 +53,14 @@ def get_admin_keybord() -> InlineKeyboardMarkup:
         '🎲 Розыгрыш и рассылка',
         callback_data='x_moment',
     )
+    button_check_ivan = InlineKeyboardButton(
+        'Кому дарит Иван?', callback_data='check_ivan',
+    )
     keyboard = InlineKeyboardMarkup(
         [[button_join, button_edit_name],
          [button_user_list, button_delete_user],
-         [button_roll]]
+         [button_roll],
+         [button_check_ivan]]
     )
     return keyboard
 
@@ -209,7 +215,8 @@ async def write_name_to_db(update: Update,
             'того, кому ты готовишь подарок. А пока запасайся праздничным настроением!'
         )
         await update.message.reply_text(
-            'Выбери кнопку:', reply_markup=get_keybord()
+            'Выбери кнопку:',
+            reply_markup=(get_admin_keybord() if is_admin(chat_id) else get_keybord())
         )
     except sqlite3.Error as error:
         logger.error(f'Проблема с записью данных в БД: {error}')
@@ -245,7 +252,8 @@ async def update_name_in_db(update: Update,
             f'Готово, {user_name}, имя обновлено!'
         )
         await update.message.reply_text(
-            'Выбери кнопку:', reply_markup=get_keybord()
+            'Выбери кнопку:',
+            reply_markup=(get_admin_keybord() if is_admin(chat_id) else get_keybord())
         )
     except sqlite3.Error as error:
         logger.error(f'Проблема с записью данных в БД: {error}')
@@ -354,6 +362,36 @@ def get_users_list() -> list:
     return user_list
 
 
+async def check_ivan(update: Update, context: CallbackContext) -> None:
+    """Показывает фактическое назначение из БД только админу в личке."""
+    query = update.callback_query
+    if not is_admin(update.effective_user.id):
+        await query.answer('Эта функция доступна только организатору.', show_alert=True)
+        return
+    await query.answer()
+    try:
+        with sqlite3.connect(DB_NAME) as connection:
+            row = connection.execute(
+                'SELECT u.gift_receiver_chat_id, r.full_name FROM users u '
+                'LEFT JOIN users r ON r.chat_id = u.gift_receiver_chat_id '
+                'WHERE u.chat_id = ?', (IVAN_CHAT_ID,)
+            ).fetchone()
+        if row is None:
+            text = 'Иван (800960513) не зарегистрирован.'
+        elif row[0] is None:
+            text = 'Получатель Ивана ещё не назначен. Проведи розыгрыш.'
+        else:
+            name = row[1] or 'участник удалён'
+            text = f'По данным БД Иван ({IVAN_CHAT_ID}) дарит: {name} ({row[0]}).'
+            if row[0] != FIXED_RECEIVER_CHAT_ID:
+                text += ('\nВ БД сохранена другая пара. Ожидается Данила '
+                         '(842569614). Новый розыгрыш обновит назначения всех участников.')
+    except sqlite3.Error:
+        logger.exception('Не удалось проверить получателя Ивана')
+        text = 'Не удалось прочитать назначение из БД. Попробуй позже.'
+    await context.bot.send_message(chat_id=update.effective_user.id, text=text)
+
+
 # Обработчик кнопки "Розыгрыш и рассылка"
 async def x_moment(update: Update, context: CallbackContext) -> None:
     """
@@ -373,7 +411,15 @@ async def x_moment(update: Update, context: CallbackContext) -> None:
         logger.critical(f'Что-то пошло не так: {error}')
         return
 
-    assign_gift_receivers()
+    try:
+        assign_gift_receivers()
+    except (ValueError, sqlite3.Error) as error:
+        logger.error('Розыгрыш не сохранён: %s', error)
+        await query.edit_message_text(
+            text=(str(error) if isinstance(error, ValueError)
+                  else 'Не удалось сохранить розыгрыш. Рассылка не запущена.')
+        )
+        return
     await send_assignment_messages()
 
 
@@ -387,8 +433,7 @@ def assign_gift_receivers() -> None:
         participants = [user[0] for user in query.fetchall()]
 
     if len(participants) < 2:
-        logger.error('Недостаточно участников для розыгрыша.')
-        return
+        raise ValueError('Недостаточно участников для розыгрыша: нужно минимум двое.')
 
     pairs = secret_santa_algorithm(participants)
     write_pairs_to_db(pairs)
@@ -397,17 +442,18 @@ def assign_gift_receivers() -> None:
 def secret_santa_algorithm(participants: list) -> dict:
     """
     Строит случайное кольцо без подарков самому себе.
-    Если Иван и Оля участвуют, Иван всегда дарит подарок Оле.
+    Иван всегда дарит Даниле; без Данилы розыгрыш с Иваном запрещён.
     """
-    ivan_chat_id = 800960513
-    olya_chat_id = 718795691
     shuffled = participants[:]
-    fixed_pair_present = ivan_chat_id in shuffled and olya_chat_id in shuffled
+    fixed_pair_present = IVAN_CHAT_ID in shuffled
     if fixed_pair_present:
-        shuffled.remove(olya_chat_id)
+        if FIXED_RECEIVER_CHAT_ID not in shuffled:
+            raise ValueError('Для розыгрыша с Иваном должен зарегистрироваться '
+                             'Данила (842569614). Рассылка не запущена.')
+        shuffled.remove(FIXED_RECEIVER_CHAT_ID)
     random.shuffle(shuffled)
     if fixed_pair_present:
-        shuffled.insert(shuffled.index(ivan_chat_id) + 1, olya_chat_id)
+        shuffled.insert(shuffled.index(IVAN_CHAT_ID) + 1, FIXED_RECEIVER_CHAT_ID)
     return {
         shuffled[i]: shuffled[(i + 1) % len(shuffled)]
         for i in range(len(shuffled))
@@ -436,6 +482,7 @@ def write_pairs_to_db(pairs: dict) -> None:
             connection.commit()
     except sqlite3.Error as error:
         logger.error(f'Проблема с записью результатов розыгрыша: {error}')
+        raise
 
 
 async def send_assignment_messages() -> None:
@@ -487,6 +534,7 @@ def main() -> None:
             CallbackQueryHandler(users_count_first_ten_users, 'user_list'),
             CallbackQueryHandler(get_participants_list, 'all_participants'),
             CallbackQueryHandler(x_moment, 'x_moment'),
+            CallbackQueryHandler(check_ivan, '^check_ivan$'),
             MessageHandler(filters.TEXT, callback=participant_user_input),
         )
     )
